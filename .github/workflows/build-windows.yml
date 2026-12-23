@@ -1,0 +1,55 @@
+name: Build YeHaiChaoBox
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Locate and extract source ZIP
+        shell: pwsh
+        run: |
+          $archive = Get-ChildItem -Path $PWD -Filter "VioletToolBox-3.7.0-source.zip" -File -Recurse | Select-Object -First 1
+          if (-not $archive) { throw "Source ZIP not found." }
+          $extractRoot = Join-Path $env:RUNNER_TEMP "YeHaiChaoBoxSource"
+          New-Item -ItemType Directory -Path $extractRoot -Force | Out-Null
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $extractRoot -Force
+          $project = Get-ChildItem -Path $extractRoot -Filter "SmartTool.csproj" -File -Recurse | Select-Object -First 1
+          if (-not $project) { throw "SmartTool.csproj not found." }
+          "PROJECT_FILE=$($project.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Restore dependencies
+        run: dotnet restore "$env:PROJECT_FILE"
+
+      - name: Build Windows x64 EXE
+        shell: pwsh
+        run: |
+          dotnet publish "$env:PROJECT_FILE" -c Release -r win-x64 --self-contained true -o publish -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          if ($LASTEXITCODE -ne 0) { throw "Build failed." }
+          $exe = Join-Path $PWD "publish/VioletToolBox.exe"
+          if (-not (Test-Path $exe)) { throw "EXE not found." }
+          Move-Item $exe "publish/叶海潮Box.exe" -Force
+          Compress-Archive -Path "publish/*" -DestinationPath "叶海潮Box-win-x64.zip" -Force
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: 叶海潮Box-win-x64
+          path: |
+            publish/叶海潮Box.exe
+            叶海潮Box-win-x64.zip
+          if-no-files-found: error
